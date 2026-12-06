@@ -1,0 +1,32 @@
+[
+  {
+    "startSec": 8,
+    "endSec": 15,
+    "speaker": "CC",
+    "text": "Apollo 11, Houston. Telemetry looks solid across all stations."
+  },
+  {
+    "startSec": 18,
+    "endSec": 24,
+    "speaker": "CDR",
+    "text": "Roger, Houston. Everything is nominal up here."
+  },
+  {
+    "startSec": 45,
+    "endSec": 54,
+    "speaker": "LMP",
+    "text": "Cabin pressure holding steady, ready for the next checklist item."
+  },
+  {
+    "startSec": 95,
+    "endSec": 106,
+    "speaker": "CC",
+    "text": "Copy, Apollo 11. Proceed with step two on your timeline."
+  },
+  {
+    "startSec": 136,
+    "endSec": 147,
+    "speaker": "CDR",
+    "text": "Mark the trajectory check at 00:02:16 — right on the line."
+  }
+]

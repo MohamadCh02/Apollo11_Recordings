@@ -2,19 +2,27 @@
 import WaveSurfer from 'wavesurfer.js';
 import Minimap from 'wavesurfer.js/dist/plugins/minimap.esm.js';
 import Regions from 'wavesurfer.js/dist/plugins/regions.esm.js';
+import MarkForm from './components/MarkForm';
+import MarksSidebar from './components/MarksSidebar';
+import RecordingSidebar from './components/RecordingSidebar';
+import TranscriptPanel from './components/TranscriptPanel';
+import { formatSecToGet, formatTime } from './utils/time';
+import './App.css';
 
-function formatTime(sec) {
-  if (!Number.isFinite(sec) || sec < 0) return '00:00:00';
-  const total = Math.floor(sec);
-  const h = String(Math.floor(total / 3600)).padStart(2, '0');
-  const m = String(Math.floor((total % 3600) / 60)).padStart(2, '0');
-  const s = String(total % 60).padStart(2, '0');
-  return `${h}:${m}:${s}`;
+const GET_OFFSETS_STORAGE_KEY = 'apollo11_tape_get_offsets';
+
+function loadSavedOffsets() {
+  try {
+    const raw = localStorage.getItem(GET_OFFSETS_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
 }
 
 export default function App() {
   const [recordings, setRecordings] = useState([]);
-  const [search, setSearch] = useState('');
   const [selected, setSelected] = useState(null);
   const [marks, setMarks] = useState([]);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -24,26 +32,87 @@ export default function App() {
   const [title, setTitle] = useState('');
   const [comment, setComment] = useState('');
   const [draftRange, setDraftRange] = useState(null);
+  const [sharedRange, setSharedRange] = useState(null);
+  const [copiedId, setCopiedId] = useState(null);
   const [statusMsg, setStatusMsg] = useState('');
+
+  const [allTranscript, setAllTranscript] = useState([]);
+  const [getOffsets, setGetOffsets] = useState(() => loadSavedOffsets());
+  const [tapeStartGet, setTapeStartGet] = useState('00:00:00:00');
 
   const waveformRef = useRef(null);
   const minimapRef = useRef(null);
   const wsRef = useRef(null);
   const regionsRef = useRef(null);
+  const pendingSeekRef = useRef(null);
 
   useEffect(() => {
     fetch('/recordings.json')
       .then((r) => r.json())
       .then((list) => {
         setRecordings(list);
-        const preferred =
-          list.find((item) => item.filename === '168-AAA.mp3') || list[0];
-        if (preferred) setSelected(preferred);
+
+        const params = new URLSearchParams(window.location.search);
+        const paramRec = params.get('recording');
+        const paramStart = Number(params.get('t'));
+        const paramEnd = Number(params.get('end'));
+
+        const matched =
+          (paramRec &&
+            list.find(
+              (item) => item.id === paramRec || item.filename === paramRec,
+            )) ||
+          list.find((item) => item.filename === '11-03301.mp3') ||
+          list[0];
+
+        if (
+          matched &&
+          Number.isFinite(paramStart) &&
+          paramStart >= 0 &&
+          params.has('t')
+        ) {
+          pendingSeekRef.current = {
+            recordingId: matched.id,
+            start: paramStart,
+            end:
+              Number.isFinite(paramEnd) && paramEnd > paramStart
+                ? paramEnd
+                : null,
+          };
+        }
+
+        if (matched) setSelected(matched);
       })
       .catch((err) =>
         setStatusMsg(`Failed to load recordings: ${err.message}`),
       );
   }, []);
+
+  useEffect(() => {
+    fetch('/transcripts/mission-transcript.json')
+      .then((r) => (r.ok ? r.json() : []))
+      .then((rows) => {
+        if (!Array.isArray(rows)) return setAllTranscript([]);
+        const sorted = [...rows].sort(
+          (a, b) => (a.getSec ?? 0) - (b.getSec ?? 0),
+        );
+        setAllTranscript(sorted);
+      })
+      .catch(() => setAllTranscript([]));
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(GET_OFFSETS_STORAGE_KEY, JSON.stringify(getOffsets));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [getOffsets]);
+
+  useEffect(() => {
+    if (!selected) return;
+    setTapeStartGet(getOffsets[selected.id] || '00:00:00:00');
+  }, [selected]);
 
   useEffect(() => {
     if (!selected) return;
@@ -90,7 +159,8 @@ export default function App() {
 
     regions.enableDragSelection({ color: 'rgba(249, 115, 22, 0.22)' });
     regions.on('region-created', (region) => {
-      if (region.id?.startsWith('mark-')) return;
+      if (region.id?.startsWith('mark-') || region.id === 'shared-moment')
+        return;
       setDraftRange({ start: region.start, end: region.end, region });
     });
 
@@ -130,6 +200,26 @@ export default function App() {
       } else {
         await ws.load(audioSrc);
       }
+
+      if (cancelled) return;
+
+      const pending = pendingSeekRef.current;
+      if (pending && pending.recordingId === selected.id) {
+        const totalDur = ws.getDuration() || selected.durationSec || 0;
+        if (totalDur > 0) {
+          const clamped = Math.min(Math.max(pending.start, 0), totalDur);
+          ws.seekTo(clamped / totalDur);
+          setCurrentTime(clamped);
+        }
+        if (pending.end && pending.end > pending.start) {
+          setSharedRange({
+            recordingId: selected.id,
+            start: pending.start,
+            end: pending.end,
+          });
+        }
+        pendingSeekRef.current = null;
+      }
     })();
 
     return () => {
@@ -140,9 +230,7 @@ export default function App() {
   }, [selected]);
 
   useEffect(() => {
-    if (wsRef.current) {
-      wsRef.current.zoom(zoom);
-    }
+    if (wsRef.current) wsRef.current.zoom(zoom);
   }, [zoom]);
 
   useEffect(() => {
@@ -161,7 +249,33 @@ export default function App() {
         });
       }
     }
-  }, [marks]);
+    if (
+      sharedRange &&
+      sharedRange.recordingId === selected?.id &&
+      sharedRange.end > sharedRange.start
+    ) {
+      regions.addRegion({
+        id: 'shared-moment',
+        start: sharedRange.start,
+        end: sharedRange.end,
+        color: 'rgba(34, 197, 94, 0.28)',
+        drag: false,
+        resize: false,
+      });
+    }
+  }, [marks, sharedRange, selected]);
+
+  function updateTapeStartGet(nextValue) {
+    setTapeStartGet(nextValue);
+    if (!selected) return;
+    setGetOffsets((prev) => ({ ...prev, [selected.id]: nextValue }));
+  }
+
+  function handleSelectRecording(rec) {
+    setSharedRange(null);
+    setDraftRange(null);
+    setSelected(rec);
+  }
 
   async function handleSaveMark(e) {
     e.preventDefault();
@@ -202,210 +316,148 @@ export default function App() {
 
   function jumpTo(sec) {
     const ws = wsRef.current;
-    if (!ws || !duration) return;
-    ws.seekTo(Math.min(Math.max(sec / duration, 0), 1));
+    const totalDur = duration || selected?.durationSec || 0;
+    if (!ws || !totalDur || !Number.isFinite(sec)) return;
+    const clamped = Math.min(Math.max(sec, 0), totalDur);
+    ws.seekTo(clamped / totalDur);
   }
 
-  const filtered = recordings.filter((r) =>
-    `${r.id} ${r.title} ${r.filename}`
-      .toLowerCase()
-      .includes(search.toLowerCase()),
-  );
+  async function copyShareLink(startSec, endSec = null, key = 'playhead') {
+    if (!selected) return;
+    const url = new URL(window.location.href);
+    url.searchParams.set('recording', selected.id);
+    url.searchParams.set('t', String(Math.max(0, Math.floor(startSec))));
+    if (typeof endSec === 'number' && endSec > startSec) {
+      url.searchParams.set('end', String(Math.floor(endSec)));
+    } else {
+      url.searchParams.delete('end');
+    }
+
+    window.history.replaceState({}, '', url);
+    try {
+      await navigator.clipboard.writeText(url.toString());
+    } catch {
+      window.prompt('Copy share link:', url.toString());
+    }
+
+    setCopiedId(key);
+    setTimeout(() => setCopiedId((prev) => (prev === key ? null : prev)), 2000);
+  }
+
+  function syncLineToPlayhead(entry) {
+    const newStartSec = Math.max(0, Math.round(entry.getSec - currentTime));
+    updateTapeStartGet(formatSecToGet(newStartSec));
+  }
+
+  function prefillFromTranscript(entry) {
+    jumpTo(Math.max(0, entry.tapeSec));
+    if (draftRange?.region) draftRange.region.remove();
+    setDraftRange(null);
+    setTitle(
+      `${entry.speaker ? `${entry.speaker}: ` : ''}${entry.text.slice(0, 48)}`,
+    );
+    setComment(`[GET ${entry.get}] ${entry.text}`);
+  }
+
+  const maxDur = duration || selected?.durationSec || 0;
 
   return (
-    <div
-      style={{
-        display: 'grid',
-        gridTemplateColumns: '280px 1fr 300px',
-        height: '100vh',
-        fontFamily: 'system-ui, sans-serif',
-      }}
-    >
-      <aside
-        style={{
-          borderRight: '1px solid #cbd5e1',
-          padding: 12,
-          overflowY: 'auto',
-        }}
-      >
-        <h2 style={{ marginTop: 0, fontSize: 16 }}>
-          Apollo 11 Tapes ({recordings.length})
-        </h2>
-        <input
-          type="text"
-          placeholder="Filter recordings..."
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          style={{
-            width: '100%',
-            padding: 6,
-            marginBottom: 10,
-            boxSizing: 'border-box',
-          }}
-        />
-        {filtered.map((rec) => (
-          <button
-            key={rec.id}
-            onClick={() => setSelected(rec)}
-            style={{
-              display: 'block',
-              width: '100%',
-              textAlign: 'left',
-              padding: '8px 10px',
-              marginBottom: 4,
-              border: '1px solid #e2e8f0',
-              background: selected?.id === rec.id ? '#e0f2fe' : '#fff',
-              cursor: 'pointer',
-              color: '#0f172a',
-            }}
-          >
-            <div style={{ fontWeight: 600, fontSize: 13 }}>{rec.filename}</div>
-            <div style={{ fontSize: 12, color: '#475569' }}>
-              {rec.durationLabel}
-            </div>
-          </button>
-        ))}
-      </aside>
+    <div className="app-shell">
+      <RecordingSidebar
+        recordings={recordings}
+        selectedId={selected?.id}
+        onSelect={handleSelectRecording}
+      />
 
-      <main style={{ padding: 18, overflowY: 'auto' }}>
+      <main className="main-stage">
         {selected ? (
           <>
-            <h1 style={{ marginTop: 0, fontSize: 20 }}>
-              {selected.title} ({selected.filename})
-            </h1>
-            <div style={{ fontSize: 12, color: '#475569', marginBottom: 10 }}>
-              {statusMsg}
-            </div>
+            <header className="stage-header">
+              <div>
+                <h1 className="stage-title">{selected.title}</h1>
+                <div className="stage-subtitle">{selected.filename}</div>
+              </div>
+              {statusMsg && <span className="status-badge">{statusMsg}</span>}
+            </header>
 
-            <div
-              style={{
-                display: 'flex',
-                gap: 8,
-                alignItems: 'center',
-                marginBottom: 12,
-                flexWrap: 'wrap',
-              }}
-            >
-              <button onClick={() => wsRef.current?.playPause()}>
-                {isPlaying ? 'Pause' : 'Play'}
-              </button>
-              <span style={{ fontFamily: 'monospace' }}>
-                {formatTime(currentTime)} /{' '}
-                {formatTime(duration || selected.durationSec)}
-              </span>
-              <label style={{ marginLeft: 'auto', fontSize: 13 }}>
-                Zoom (px/s):{' '}
-                <input
-                  type="range"
-                  min="1"
-                  max="60"
-                  value={zoom}
-                  onChange={(e) => setZoom(Number(e.target.value))}
-                />
-              </label>
-            </div>
+            <section className="panel-card">
+              <div className="transport-bar">
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => wsRef.current?.playPause()}
+                >
+                  {isPlaying ? 'Pause' : 'Play'}
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() =>
+                    copyShareLink(
+                      draftRange ? draftRange.start : currentTime,
+                      draftRange ? draftRange.end : null,
+                      'playhead',
+                    )
+                  }
+                >
+                  {copiedId === 'playhead' ? 'Link Copied!' : 'Share Moment'}
+                </button>
+                <span className="time-readout">
+                  {formatTime(currentTime)} / {formatTime(maxDur)}
+                </span>
+                <label className="zoom-control">
+                  Zoom ({zoom} px/s)
+                  <input
+                    type="range"
+                    min="1"
+                    max="60"
+                    value={zoom}
+                    onChange={(e) => setZoom(Number(e.target.value))}
+                  />
+                </label>
+              </div>
 
-            <div ref={minimapRef} style={{ marginBottom: 8 }} />
-            <div
-              ref={waveformRef}
-              style={{
-                border: '1px solid #cbd5e1',
-                borderRadius: 4,
-                padding: 4,
+              <div ref={minimapRef} className="minimap-box" />
+              <div ref={waveformRef} className="waveform-box" />
+            </section>
+
+            <MarkForm
+              currentTime={currentTime}
+              draftRange={draftRange}
+              title={title}
+              comment={comment}
+              onTitleChange={setTitle}
+              onCommentChange={setComment}
+              onSubmit={handleSaveMark}
+              onClearSelection={() => {
+                draftRange?.region?.remove();
+                setDraftRange(null);
               }}
             />
 
-            <form
-              onSubmit={handleSaveMark}
-              style={{ marginTop: 16, display: 'grid', gap: 8, maxWidth: 520 }}
-            >
-              <div style={{ fontWeight: 600 }}>
-                New Mark at{' '}
-                {formatTime(draftRange ? draftRange.start : currentTime)}
-                {draftRange && draftRange.end > draftRange.start
-                  ? ` → ${formatTime(draftRange.end)} (Passage)`
-                  : ' (Point)'}
-              </div>
-              <input
-                type="text"
-                placeholder="Mark title (e.g. Liftoff / Key exchange)"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                required
-                style={{ padding: 8 }}
-              />
-              <textarea
-                placeholder="Optional note or comment..."
-                value={comment}
-                onChange={(e) => setComment(e.target.value)}
-                rows={2}
-                style={{ padding: 8 }}
-              />
-              <div style={{ display: 'flex', gap: 8 }}>
-                <button type="submit">Save Mark</button>
-                {draftRange && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      draftRange.region?.remove();
-                      setDraftRange(null);
-                    }}
-                  >
-                    Clear Selection
-                  </button>
-                )}
-              </div>
-            </form>
+            <TranscriptPanel
+              allTranscript={allTranscript}
+              tapeStartGet={tapeStartGet}
+              onTapeStartGetChange={updateTapeStartGet}
+              currentTime={currentTime}
+              maxDuration={maxDur}
+              onJumpTo={jumpTo}
+              onSyncLine={syncLineToPlayhead}
+              onPrefillMark={prefillFromTranscript}
+            />
           </>
         ) : (
-          <p>Loading catalog...</p>
+          <div className="empty-state">Loading Apollo 11 tape catalog...</div>
         )}
       </main>
 
-      <aside
-        style={{
-          borderLeft: '1px solid #cbd5e1',
-          padding: 12,
-          overflowY: 'auto',
-        }}
-      >
-        <h2 style={{ marginTop: 0, fontSize: 16 }}>Marks ({marks.length})</h2>
-        {marks.map((m) => (
-          <div
-            key={m.id}
-            style={{
-              border: '1px solid #e2e8f0',
-              padding: 8,
-              marginBottom: 8,
-              borderRadius: 4,
-            }}
-          >
-            <div style={{ fontWeight: 600, fontSize: 14 }}>{m.title}</div>
-            <div
-              style={{
-                fontSize: 12,
-                color: '#0284c7',
-                fontFamily: 'monospace',
-                margin: '4px 0',
-              }}
-            >
-              {formatTime(m.start_sec)}
-              {typeof m.end_sec === 'number'
-                ? ` – ${formatTime(m.end_sec)}`
-                : ''}
-            </div>
-            {m.comment && (
-              <div style={{ fontSize: 12, color: '#334155', marginBottom: 6 }}>
-                {m.comment}
-              </div>
-            )}
-            <div style={{ display: 'flex', gap: 6 }}>
-              <button onClick={() => jumpTo(m.start_sec)}>Jump</button>
-              <button onClick={() => handleDeleteMark(m.id)}>Delete</button>
-            </div>
-          </div>
-        ))}
-      </aside>
+      <MarksSidebar
+        marks={marks}
+        copiedId={copiedId}
+        onJumpTo={jumpTo}
+        onShareMark={copyShareLink}
+        onDeleteMark={handleDeleteMark}
+      />
     </div>
   );
 }
