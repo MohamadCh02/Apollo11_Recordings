@@ -1,0 +1,5 @@
+﻿node_modules/
+client/dist/
+client/public/audio/*.mp3
+data/*.db
+.env
