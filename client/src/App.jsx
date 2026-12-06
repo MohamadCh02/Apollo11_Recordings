@@ -180,19 +180,28 @@ export default function App() {
 
       const localAudioUrl = `/audio/${selected.filename}`;
       let audioSrc = selected.audioUrl;
+      let isLocalAudio = false;
       try {
-        const head = await fetch(localAudioUrl, { method: 'HEAD' });
-        if (head.ok) audioSrc = localAudioUrl;
+        const head = await fetch(localAudioUrl, {
+          method: 'HEAD',
+          cache: 'no-store',
+        });
+        const contentType = head.headers.get('content-type') || '';
+        if (head.ok && contentType.startsWith('audio/')) {
+          audioSrc = localAudioUrl;
+          isLocalAudio = true;
+        }
       } catch {
         audioSrc = selected.audioUrl;
       }
 
       if (cancelled) return;
       setDuration(selected.durationSec || 0);
+      const sourceLabel = isLocalAudio ? 'Local audio' : 'Archive.org stream';
       setStatusMsg(
         peaksData
-          ? 'Loaded precomputed waveform peaks'
-          : 'Streaming audio (no peaks file yet)',
+          ? `Precomputed peaks · ${sourceLabel}`
+          : `${sourceLabel} (no peaks file)`,
       );
 
       if (peaksData?.length) {

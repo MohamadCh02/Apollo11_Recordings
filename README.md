@@ -42,7 +42,7 @@ Open `http://localhost:5173`.
 ├── package.json                                # Root postinstall + one-command start
 ├── client/
 │   ├── public/
-│   │   ├── apollo-icon.svg                     # Custom app favicon
+│   │   ├── apollo-icon
 │   │   ├── recordings.json                     # Full 103-tape catalog & Archive.org URLs
 │   │   ├── peaks/                              # Precomputed .peaks.json files (all 103 tapes)
 │   │   └── transcripts/mission-transcript.json # Parsed NASA Air-to-Ground transcript
