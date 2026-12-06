@@ -1,0 +1,13 @@
+{
+  "name": "apollo11-audio-mission-log",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "postinstall": "npm --prefix server install && npm --prefix client install",
+    "start": "concurrently -n API,WEB -c cyan,green \"npm --prefix server start\" \"npm --prefix client run dev\"",
+    "dev": "concurrently -n API,WEB -c cyan,green \"npm --prefix server run dev\" \"npm --prefix client run dev\""
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.0"
+  }
+}
