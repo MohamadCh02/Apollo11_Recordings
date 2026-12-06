@@ -42,7 +42,7 @@ Open `http://localhost:5173`.
 ├── package.json                                # Root postinstall + one-command start
 ├── client/
 │   ├── public/
-│   │   ├── apollo-icon
+│   │   ├── apollo11.jpeg                       # App icon / visual asset
 │   │   ├── recordings.json                     # Full 103-tape catalog & Archive.org URLs
 │   │   ├── peaks/                              # Precomputed .peaks.json files (all 103 tapes)
 │   │   └── transcripts/mission-transcript.json # Parsed NASA Air-to-Ground transcript
@@ -57,7 +57,9 @@ Open `http://localhost:5173`.
 │       │   └── MarksSidebar.jsx                # Saved marks (Jump / Share / Delete)
 │       └── utils/time.js                       # Tape clock & GET conversion helpers
 ├── server/                                     # Express REST API + SQLite persistence
-├── scripts/                                    # Archive catalog, download & transcript scripts
+├── scripts/
+│   ├── fetch-audio.mjs                         # Archive.org catalog, audio & peak script
+│   └── fetch-transcript.mjs                    # NASA transcript parser
 └── REPORT.md                                   # Architecture, trade-offs & 3-hour tape verification
 ```
 
@@ -66,9 +68,8 @@ Open `http://localhost:5173`.
 The full 103-tape catalog, parsed transcript, and all 103 precomputed `.peaks.json` waveform files are already committed to the repository, so these scripts are not needed to run the app:
 
 ```bash
-node scripts/fetch-recordings.mjs --list   # List the longest recordings in the Archive.org collection
-node scripts/fetch-recordings.mjs          # Refresh recordings.json & download selected MP3s locally
-node scripts/fetch-transcript.mjs          # Re-parse NASA transcript into mission-transcript.json
+node scripts/fetch-audio.mjs         # Fetch catalog metadata, audio, and waveform peaks
+node scripts/fetch-transcript.mjs    # Re-parse NASA transcript into mission-transcript.json
 ```
 
 ## Technical Report
