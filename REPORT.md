@@ -27,10 +27,10 @@ I prioritized these over cosmetic extras because together they turn raw multi-ho
 
 ## 4. How I Checked That It Works on a Three-Hour Recording
 
-1. Listed the longest files in the Archive.org collection via `node scripts/fetch-recordings.mjs --list` and selected a ~3-hour recording: **`161-AAA.mp3 (3:16:30)`**.
-2. Ran the app from a clean state with no local MP3s in `client/public/audio/`, opened browser DevTools (**Network** tab), and confirmed the precomputed `.peaks.json` waveform rendered immediately while audio streamed from `archive.org` via HTTP `206 Partial Content` byte-range requests rather than buffering the entire file upfront.
-3. Verified playback startup, scrubbed directly past the 2-hour and 3-hour marks on the timeline, adjusted waveform zoom (`px/s`), dragged a passage region, saved a mark to SQLite, and reloaded the page to confirm persistence.
-4. Clicked **Share** on the saved mark, pasted the `?recording=...&t=...&end=...` URL into a new browser tab, and confirmed the app auto-selected the 3-hour recording, jumped to the exact timestamp, and rendered the highlighted passage region.
+1. Listed the longest files in the Archive.org collection via `node scripts/fetch-recordings.mjs --list` and selected a ~3-hour recording: **`164-AAA.mp3 (03:11:07)`**.
+2. Ran the app from a clean clone with no local MP3s in `client/public/audio/`, opened Firefox DevTools (**Network** tab with cache disabled), and confirmed the precomputed `.peaks.json` waveform rendered immediately while audio streamed from `archive.org` via HTTP `206 Partial Content` byte-range requests (~50–100 kB chunks rather than downloading the full file upfront).
+3. Verified playback startup, scrubbed past the 2-hour and 3-hour marks (observing ~1.5–2 seconds of seek/buffering latency consistent with Archive.org's remote byte-range response times, after which playback resumed smoothly), adjusted waveform zoom, dragged a passage region, saved a mark to SQLite, and reloaded the page to confirm persistence.
+4. Clicked **Share** on the saved mark, pasted the `?recording=...&t=...&end=...` URL into a new browser tab, and confirmed the app auto-selected `164-AAA.mp3`, jumped to the exact timestamp, and rendered the highlighted passage region.
 
 ## 5. What I Would Do Next
 
